@@ -5775,6 +5775,10 @@ tr:last-child td {
 .balance-memory-list button { display: grid; gap: 8px; text-align: left; }
 #balance-recommendations { scroll-margin-top: 100px; }
 .balance-card-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.matchday-context-controls { grid-template-columns: minmax(0, 1fr); margin: 14px 0; }
+.matchday-context-controls label { min-width: 0; max-width: 420px; }
+.matchday-context-controls select { min-width: 0; }
+.matchday-context-controls p { margin: 0; }
 .match-date-picker { display: grid; gap: 6px; min-width: 0; }
 .match-date-picker label { font-weight: 700; }
 .match-date-picker-inputs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

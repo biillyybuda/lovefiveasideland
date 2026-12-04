@@ -1584,7 +1584,7 @@ export function InteractiveMatchday({
         </div>
       </div>
 
-      {mode === "balance" ? <BalancedMatchday players={modelPlayers} selected={selectedPlayers} matches={matches}
+      {mode === "balance" ? <BalancedMatchday players={modelPlayers} selected={selectedPlayers} matches={matches} adminLeagueId={adminLeagueId}
         onEditLineup={seed => { setLineupSeed(seed); setMode("editor"); }}
         locksA={selectedPlayers.filter(p => activeLocksA.includes(normalizeName(p.name))).map(p => p.id)}
         locksB={selectedPlayers.filter(p => activeLocksB.includes(normalizeName(p.name))).map(p => p.id)}

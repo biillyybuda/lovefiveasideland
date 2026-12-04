@@ -4,7 +4,10 @@ import { useCompetitionLabels } from "./cup-name-provider";
 import { useEffect, useMemo, useState } from "react";
 import { displayName, formatTeam, formatUkDate, makeNameMap, normalizeName, splitTeam, type Match, type Player } from "@/lib/demo-data";
 import { buildMatchdayBalance, drawMatchdayOptions, matchdayOptions } from "@/lib/matchday-balance";
+import { buildMatchdayContext, rankContextOptions, type MatchdayContextMode } from "@/lib/matchday-context";
 import { BalanceMatchdayCard } from "@/components/balance-matchday-card";
+import { MatchdayContextPanel } from "@/components/matchday-context-panel";
+import { MatchdayForecastLog } from "@/components/matchday-forecast-log";
 import { MatchDatePicker } from "@/components/match-date-picker";
 import { matchdayOutlook } from "@/lib/matchday-outlook";
 import { type Competition } from "@/lib/competition";
@@ -17,17 +20,19 @@ function today() {
 const percent = (value: number) => `${(value * 100).toFixed(1)}%`;
 const newDrawSeed = () => Math.floor(Math.random() * 4294967296);
 
-export function BalancedMatchday({ players, selected, matches, locksA, locksB, onLock, onClearLocks, onReuseMemory, onEditLineup }: {
+export function BalancedMatchday({ players, selected, matches, locksA, locksB, onLock, onClearLocks, onReuseMemory, onEditLineup, adminLeagueId }: {
   players: Player[]; selected: Player[]; matches: Match[]; locksA: number[]; locksB: number[];
   onLock: (player: Player, side: "A" | "B") => void;
   onClearLocks: () => void;
   onReuseMemory: (match: Match) => void;
   onEditLineup?: (seed: LineupSeed) => void;
+  adminLeagueId?: number;
 }) {
   const competitionLabels = useCompetitionLabels();
   const [competition, setCompetition] = useState<Competition>("league");
   const [date, setDate] = useState(today);
   const [chosenKey, setChosenKey] = useState("");
+  const [policy, setPolicy] = useState<MatchdayContextMode>("statistical");
   const [showAll, setShowAll] = useState(false);
   const [copyMessage, setCopyMessage] = useState("");
   const [drawSeed, setDrawSeed] = useState(0);
@@ -37,9 +42,14 @@ export function BalancedMatchday({ players, selected, matches, locksA, locksB, o
     catch (error) { return { model: null, error: error instanceof Error ? error.message : "Could not calculate teams." }; }
   }, [players, matches, date]);
   const model = calculation.model;
-  const rankedOptions = useMemo(() => model ? matchdayOptions(model, selected, locksA, locksB) : [], [model, selected, locksA, locksB]);
+  const statisticalOptions = useMemo(() => model ? matchdayOptions(model, selected, locksA, locksB) : [], [model, selected, locksA, locksB]);
+  const context = useMemo(() => model ? buildMatchdayContext(model, selected, date) : null, [model, selected, date]);
+  const rankedOptions = useMemo(() => context ? rankContextOptions(statisticalOptions, context, policy) : statisticalOptions, [statisticalOptions, context, policy]);
   const options = useMemo(() => drawMatchdayOptions(rankedOptions, locksA, locksB, drawSeed), [rankedOptions, locksA, locksB, drawSeed]);
   const chosen = options.find(option => option.key === chosenKey) || options[0];
+  const visibleOptions = showAll ? options : options.slice(0, 4);
+  // A chosen split remains visible even when another ordering moves it down the list.
+  if (!showAll && chosen && !visibleOptions.some(option => option.key === chosen.key)) visibleOptions.push(chosen);
   const ratings = new Map(model?.ratings.map(row => [row.playerId, row]));
   const names = makeNameMap(players);
   const playerNames = new Set(selected.flatMap(player => [normalizeName(player.name), normalizeName(player.display_name)]).filter(Boolean));
@@ -50,9 +60,14 @@ export function BalancedMatchday({ players, selected, matches, locksA, locksB, o
 
   function changeDate(nextDate: string) {
     // Keep the displayed lineup when a different date changes recommendation order.
-    setChosenKey(chosen?.key || "");
+    if (chosen) setChosenKey(chosen.key);
     setDate(nextDate);
     setCopyMessage("");
+  }
+
+  function changePolicy(nextPolicy: MatchdayContextMode) {
+    if (chosen) setChosenKey(chosen.key);
+    setPolicy(nextPolicy);
   }
 
   async function copyTeams() {
@@ -85,13 +100,26 @@ export function BalancedMatchday({ players, selected, matches, locksA, locksB, o
               <button className="ghost-button" type="button" onClick={() => setShowAll(value => !value)}>{showAll ? "Show shortlist" : `View all ${options.length}`}</button>
             </div>
           </div>
-          <p className="muted">Ranked by estimated close-game chance. Within each one-percentage-point band, known positions and recent team variety decide the order.</p>
+          <div className="control-bar matchday-context-controls">
+            <label><span>Recommendation order</span><select value={policy} onChange={event => changePolicy(event.target.value as MatchdayContextMode)} aria-describedby="matchday-order-help">
+              <option value="statistical">Statistical balance</option>
+              <option value="profiles">Use profiles for close choices (trial)</option>
+            </select></label>
+            <p className="muted" id="matchday-order-help">{policy === "profiles"
+              ? "Trial: recorded goals and assists can help balance past scoring and creation patterns among similar choices. The forecast stays the same for each split."
+              : "Ranked by estimated close-game chance. Within each one-percentage-point band, known positions and recent team variety decide the order."}</p>
+          </div>
+          {policy === "profiles" && context ? <p className="muted">Historical profiles cover {context.knownPlayers} of {context.totalPlayers} players.
+            {context.lastDate ? <> Latest recorded player data: {formatUkDate(context.lastDate)}.</> : " No dated player records are available."}
+            {" "}See the player comparison below for each sample.</p> : null}
+          {policy === "profiles" && context && !context.rankingEligible ? <p className="muted" role="status">Using statistical order: {context.reason}</p> : null}
+          <p className="muted">Changing the recommendation order keeps your selected teams. Choose an alternative to switch teams.</p>
           <p className="muted">Colours and player order are shuffled. Side locks are always kept.</p>
           {!options.length ? <p role="alert">These locks cannot make two teams of five. Release a lock to continue.</p> : null}
           <div className="recommendation-list">
-            {(showAll ? options : options.slice(0, 4)).map((option, index) => <button key={option.key} type="button" aria-pressed={chosen?.key === option.key}
+            {visibleOptions.map(option => <button key={option.key} type="button" aria-pressed={chosen?.key === option.key}
               className={`recommendation-card${chosen?.key === option.key ? " selected" : ""}`} onClick={() => setChosenKey(option.key)}>
-              <div className="recommendation-head"><span>{index === 0 ? "Recommended" : `Alternative ${index}`}</span><strong>{percent(option.prediction.close)} chance of finishing within 2 goals</strong></div>
+              <div className="recommendation-head"><span>{options.indexOf(option) === 0 ? "Recommended" : `Alternative ${options.indexOf(option)}`}{chosen?.key === option.key ? " · Selected" : ""}</span><strong>{percent(option.prediction.close)} chance of finishing within 2 goals</strong></div>
               <div className="lineups">{(["A", "B"] as const).map(side => <div className={`team-panel ${side.toLowerCase()}`} key={side}>
                 <div className="stat-label">{side === "A" ? "Blue" : "Red"} team · Team {side}</div><div className="pill-row">{option[side === "A" ? "teamA" : "teamB"].map(player => <span className="pill" key={player.id}>{displayName(player)}</span>)}</div>
               </div>)}</div>
@@ -113,6 +141,14 @@ export function BalancedMatchday({ players, selected, matches, locksA, locksB, o
         onEditLineup={() => onEditLineup?.({ competition, date, blue: chosen.teamA.map(p => p.id), red: chosen.teamB.map(p => p.id), revision: Date.now() })}
         copyStatus={copyMessage === selectionKey ? "Teams copied." : copyMessage.startsWith("Copy unavailable") ? copyMessage : ""} /> : null}
 
+      {chosen && context ? <MatchdayContextPanel option={chosen} context={context} policy={policy}
+        statisticalRank={statisticalOptions.findIndex(option => option.key === chosen.key) + 1}
+        selectedRank={options.indexOf(chosen) + 1} /> : null}
+
+      {adminLeagueId && chosen && context ? <MatchdayForecastLog leagueId={adminLeagueId} players={players} selected={selected}
+        date={date} competition={competition} model={model} context={context} policy={policy}
+        baselineOptions={statisticalOptions} rankedOptions={rankedOptions} chosen={chosen} locksA={locksA} locksB={locksB} /> : null}
+
       <details className="panel"><summary>Matchday Memory</summary><p className="muted">Reuse an old game&apos;s shape. Returning players keep their old side, replacing your current locks; the strength and uncertainty model fills the spaces.</p>
         {memories.length ? <div className="balance-memory-list">{memories.map(({ match, overlap }) => <button type="button" key={match.id} className="recommendation-card" onClick={() => { onReuseMemory(match); setChosenKey(""); }}>
           <strong>{formatUkDate(match.date)} · {match.score} · {overlap} returning players</strong>
@@ -129,7 +165,7 @@ export function BalancedMatchday({ players, selected, matches, locksA, locksB, o
           return row ? <tr key={player.id}><td>{displayName(player)}</td><td>{Math.round(player.mmr ?? 1000)}</td><td>{Math.round(row.rating)}</td><td>±{Math.round(row.uncertainty)}</td><td>{row.appearances}</td></tr> : null;
         })}
       </tbody></table></div>
-      <p className="muted">Fitness, individual goals, assists, saves and chemistry tables remain useful context for the group. They do not add separate bonuses to this selector.</p>
+      <p className="muted">Optional player profiles can change the order of close choices using recorded goals and assists. They do not change these strength estimates or the result forecasts. Fitness, saves and pair history do not add bonuses.</p>
     </details> : null}
   </div>;
 }
